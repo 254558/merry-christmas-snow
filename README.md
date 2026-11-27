@@ -9,7 +9,7 @@ An interactive pixel-art Christmas poster turned into a falling-snow game, built
 Open `merry-christmas.html` in a browser. It is fully self-contained — the background, snowman, and letter sprites are embedded as data URIs.
 
 - Snow falls in vertical pillars.
-- The pixel duck walks to the tallest pillar, leaps, and slams it; the knocked-off snow blocks slide sideways into lower gaps instead of disappearing.
+- You control the pixel duck with three keys: **←/→** (or **A/D**) hop one column left/right, **↑** (or **W**) jumps up and slams the snow. On a phone, tap the **left/right half of the screen** to hop, and **swipe up** to jump-slam. Slamming knocks the snow sideways into lower gaps instead of deleting it.
 - Complete rows clear with an ice-blue shatter effect.
 
 ## Build
