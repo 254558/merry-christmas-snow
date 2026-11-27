@@ -9,8 +9,7 @@
   html, body{ height: 100%; }
   body{
     margin: 0;
-    background:
-      radial-gradient(120% 85% at 50% 0%, #26060e 0%, #120308 46%, #060103 100%);
+    background: #000;
     color: #f6dede;
     font-family: "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -23,16 +22,6 @@
     touch-action: none;
     overscroll-behavior: none;
   }
-  body::before{
-    content: "";
-    position: fixed;
-    inset: -12%;
-    pointer-events: none;
-    background:
-      radial-gradient(42% 36% at 50% 42%, rgba(190, 18, 44, .20), transparent 70%),
-      radial-gradient(55% 46% at 50% 108%, rgba(120, 8, 30, .18), transparent 70%);
-    filter: blur(8px);
-  }
   main{
     position: relative;
     z-index: 1;
@@ -41,14 +30,13 @@
     align-items: center;
     justify-content: center;
     gap: 20px;
-    padding: 18px 16px 16px;
+    padding: 0;
     height: 100vh;
     height: 100svh;
   }
   .frame{
     position: relative;
-    width: min(92vw, calc((100vh - 44px) * 1182 / 1749));
-    width: min(92vw, calc((100svh - 44px) * 1182 / 1749));
+    width: min(100vw, calc(100svh * 1182 / 1749));
     aspect-ratio: 1182 / 1749;
     cursor: crosshair;
     touch-action: none;
@@ -56,29 +44,51 @@
     user-select: none;
     isolation: isolate;
   }
-  .frame::before{
-    content: "";
-    position: absolute;
-    inset: 2% 8%;
-    background: radial-gradient(46% 42% at 50% 50%, rgba(255, 46, 66, .14), transparent 70%);
-    filter: blur(24px);
-    z-index: -1;
-  }
   canvas{
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     display: block;
-    box-shadow: 0 34px 90px -18px rgba(0, 0, 0, .8), 0 0 0 1px rgba(255,255,255,.04);
+  }
+  .rules{
+    display: none;
   }
   @media (max-width: 560px){
-    .frame{ width: min(94vw, calc((100svh - 40px) * 1182 / 1749)); }
+    .rules{
+      display: block;
+      position: absolute;
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      width: 100vw;
+      margin: 0;
+      padding: 0;
+      color: rgba(246, 222, 222, .92);
+      font-size: 13px;
+      line-height: 1.7;
+      letter-spacing: .03em;
+      text-align: center;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, .5);
+    }
+    .rules p{ margin: 0; }
+    .rules b{
+      color: #ffd2a6;
+      font-weight: 600;
+      letter-spacing: .08em;
+    }
+    .frame{ width: min(100vw, calc((100svh - 180px) * 1182 / 1749)); }
   }
 </style>
 </head>
 <body>
 <main>
+  <section class="rules" aria-label="玩法">
+    <p><b>左跳</b>：点屏幕左边</p>
+    <p><b>右跳</b>：点屏幕右边</p>
+    <p><b>砸雪</b>：上滑砸单列的雪</p>
+  </section>
   <div class="frame" id="frame" aria-label="Merry Christmas 白色方块">
     <canvas id="cv"></canvas>
   </div>
@@ -458,17 +468,20 @@
   let spawnAcc = 0;
   let clearState = null;      // { rows, t }
   let resetAt = 0;
-  const SPAWN_EVERY = 150;    // ms
+  const SPAWN_EVERY = 240;    // ms
   const FALL_SPEED = 1550;    // px/s
 
   function pickSpawnCol() {
-    /* snow prefers columns that are already tall, so vertical pillars form */
-    if (Math.random() < 0.55) {
+    /* the game helps: snow is aimed at columns that are running low */
+    if (Math.random() < 0.7) {
       const weights = new Array(COLS);
       let total = 0;
+      let maxH = 0;
+      for (let c = 0; c < COLS; c++) maxH = Math.max(maxH, stacks[c].length);
       for (let c = 0; c < COLS; c++) {
         const h = stacks[c].length;
-        const w = h >= ROWS ? 0 : 1 + h * h * 0.18;
+        const gap = Math.max(0, maxH - h);
+        const w = h >= ROWS ? 0 : 1 + gap * gap * 0.25;
         weights[c] = w;
         total += w;
       }
