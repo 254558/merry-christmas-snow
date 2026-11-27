@@ -1,0 +1,4 @@
+.zcode-site/
+.zcode-site.json
+.DS_Store
+__pycache__/

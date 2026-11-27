@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merry Christmas · 行情</title>
+<style>
+  *{ box-sizing: border-box; }
+  html, body{ height: 100%; }
+  body{
+    margin: 0;
+    background:
+      radial-gradient(120% 85% at 50% 0%, #26060e 0%, #120308 46%, #060103 100%);
+    color: #f6dede;
+    font-family: "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    min-height: 100svh;
+    overflow: hidden;
+  }
+  body::before{
+    content: "";
+    position: fixed;
+    inset: -12%;
+    pointer-events: none;
+    background:
+      radial-gradient(42% 36% at 50% 42%, rgba(190, 18, 44, .20), transparent 70%),
+      radial-gradient(55% 46% at 50% 108%, rgba(120, 8, 30, .18), transparent 70%);
+    filter: blur(8px);
+  }
+  main{
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px 16px 16px;
+    height: 100vh;
+    height: 100svh;
+  }
+  .frame{
+    position: relative;
+    width: min(92vw, calc((100vh - 44px) * 1182 / 1749));
+    width: min(92vw, calc((100svh - 44px) * 1182 / 1749));
+    aspect-ratio: 1182 / 1749;
+    cursor: default;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    isolation: isolate;
+  }
+  .frame::before{
+    content: "";
+    position: absolute;
+    inset: 2% 8%;
+    background: radial-gradient(46% 42% at 50% 50%, rgba(255, 46, 66, .14), transparent 70%);
+    filter: blur(24px);
+    z-index: -1;
+  }
+  canvas{
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    box-shadow: 0 34px 90px -18px rgba(0, 0, 0, .8), 0 0 0 1px rgba(255,255,255,.04);
+  }
+  @media (max-width: 560px){
+    .frame{ width: min(94vw, calc((100svh - 40px) * 1182 / 1749)); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="frame" id="frame" aria-label="Merry Christmas 行情">
+    <canvas id="cv"></canvas>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const W = 1182, H = 1749;
+  const SNOWMAN = __SNOWMAN__;
+  const BASE_SRC = '__BASE__';
+  const BASE_GREEN_SRC = '__BASE_GREEN__';
+  const DATA = __DATA__;
+
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const frame = document.getElementById('frame');
+  const canvas = document.getElementById('cv');
+  const ctx = canvas.getContext('2d');
+
+  const baseImg = new Image(); baseImg.src = BASE_SRC;
+  const baseGreenImg = new Image(); baseGreenImg.src = BASE_GREEN_SRC;
+  const snowImg = new Image(); snowImg.src = SNOWMAN.src;
+
+  /* ---------- geometry ---------- */
+  const COLS = 15;
+  const COLW = W / COLS;
+  const FLOOR = 1589.4;
+  const ROWH = 79.44;
+  const MINH = 3, MAXH = 16;
+  const TONES = ['#ffffff', '#ededed', '#dadcdb'];
+  const ICE = ['#b6e9ff', '#79c7f2'];
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const smooth = t => t * t * (3 - 2 * t);
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  const YEAR_OPEN = 4629.94;
+  const FLASH_MS = 430;
+  const PLAY_PAUSE = 820;
+  const FLAP_MS = 520;
+
+  let bgMix = 0;
+  let bgTarget = 0;
+
+  let dayIdx = DATA.length - 1;
+
+  const chart = {
+    bars: [],
+    started: false,
+    startAt: 0,
+    phase: 'idle',
+    nextTickAt: 0,
+    phaseEnd: 0,
+    snow: [],
+    bottomClear: null,
+    duck: { col: 7, x: 0, y: 0, fromX: 0, toX: 0, fromY: 0, toY: 0, t0: 0, dur: 0, mode: 'idle', arc: 0 }
+  };
+
+  let seedCounter = 1;
+  const newSeed = () => (seedCounter = (seedCounter * 16807 + 12345) % 2147483647) & 65535;
+
+  function initChart() {
+    const start = Math.max(0, dayIdx - 15);
+    const closes = [];
+    for (let i = start; i < dayIdx; i++) closes.push(DATA[i][1]);
+    while (closes.length < COLS) closes.unshift(closes[0]);
+    const lo = Math.min.apply(null, closes);
+    const hi = Math.max.apply(null, closes);
+    chart.bars = closes.map(v => ({
+      h: clamp(4 + Math.round((v - lo) / ((hi - lo) || 1) * 11), MINH, MAXH),
+      seed: newSeed()
+    }));
+    const d = chart.duck;
+    d.col = 7;
+    d.x = (d.col + 0.5) * COLW;
+    d.y = FLOOR - chart.bars[d.col].h * ROWH;
+    d.fromX = d.toX = d.x;
+    d.fromY = d.toY = d.y;
+    d.t0 = 0; d.dur = 0; d.mode = 'idle'; d.arc = 0;
+  }
+
+  /* ---------- white duck outline ---------- */
+  let duckOutline = null;
+  function getDuckOutline() {
+    if (duckOutline) return duckOutline;
+    const c = document.createElement('canvas');
+    c.width = SNOWMAN.w;
+    c.height = SNOWMAN.h;
+    const g = c.getContext('2d');
+    g.drawImage(snowImg, 0, 0, SNOWMAN.w, SNOWMAN.h);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = 'rgba(64, 2, 14, .95)';
+    g.fillRect(0, 0, c.width, c.height);
+    duckOutline = c;
+    return duckOutline;
+  }
+
+  /* ---------- particles ---------- */
+  const parts = [];
+  function spawnSnowPuff(x, y) {
+    for (let i = 0; i < 10; i++) {
+      parts.push({
+        x: x + (Math.random() - 0.5) * COLW * 0.8,
+        y: y - Math.random() * 18,
+        vx: (Math.random() - 0.5) * 120,
+        vy: -30 - Math.random() * 130,
+        g: 160,
+        age: 0,
+        life: 0.4 + Math.random() * 0.4,
+        size: 2.5 + Math.random() * 5,
+        color: TONES[(Math.random() * TONES.length) | 0]
+      });
+    }
+  }
+  function spawnIceAt(cols) {
+    for (let ci = 0; ci < cols.length; ci++) {
+      const col = cols[ci];
+      const x = col * COLW;
+      for (let n = 0; n < 5; n++) {
+        parts.push({
+          x: x + Math.random() * COLW,
+          y: FLOOR - ROWH + Math.random() * ROWH,
+          vx: (Math.random() - 0.5) * 240,
+          vy: -70 - Math.random() * 170,
+          g: 900,
+          age: 0,
+          life: 0.55 + Math.random() * 0.5,
+          size: 3 + Math.random() * 8,
+          color: ICE[(col + n) & 1]
+        });
+      }
+    }
+  }
+  function updateParts(dt) {
+    const s = dt / 1000;
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.age += s;
+      if (p.age >= p.life) { parts.splice(i, 1); continue; }
+      p.vy += p.g * s;
+      p.x += p.vx * s;
+      p.y += p.vy * s;
+    }
+  }
+  function drawParts() {
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      ctx.globalAlpha = Math.max(0, 1 - p.age / p.life);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x, p.y, p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ---------- blocks ---------- */
+  function drawBlock(x, y, w, h, fill, line) {
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = line || 'rgba(120,0,15,.13)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  }
+  function toneOf(seed, r) {
+    return TONES[Math.abs((seed + r * 13 + (seed >> 5)) % TONES.length)];
+  }
+
+  /* ---------- duck: the white pixel sprite ---------- */
+  function drawDuckSprite(cx, feetY) {
+    const ox = cx - SNOWMAN.w / 2;
+    const oy = feetY - SNOWMAN.h;
+    const ol = getDuckOutline();
+    for (let a = 0; a < 8; a++) {
+      const ang = a * Math.PI / 4;
+      ctx.drawImage(ol, ox + Math.cos(ang) * 2.8, oy + Math.sin(ang) * 2.8, SNOWMAN.w, SNOWMAN.h);
+    }
+    ctx.drawImage(snowImg, ox, oy, SNOWMAN.w, SNOWMAN.h);
+  }
+  function duckPose(now) {
+    const d = chart.duck;
+    if (d.dur <= 0) { d.x = d.toX; d.y = d.toY; return { x: d.x, y: d.y }; }
+    const t = clamp((now - d.t0) / d.dur, 0, 1);
+    const e = smooth(t);
+    const x = lerp(d.fromX, d.toX, e);
+    let y = lerp(d.fromY, d.toY, e);
+    if (d.mode === 'hop') y -= Math.sin(Math.PI * t) * d.arc;
+    if (t >= 1) {
+      d.x = d.toX; d.y = d.toY; d.dur = 0; d.mode = 'idle';
+    } else {
+      d.x = x; d.y = y;
+    }
+    return { x: d.x, y: d.y };
+  }
+  function duckDodge(now) {
+    const d = chart.duck;
+    if (d.mode === 'hop' || d.mode === 'drop') return;
+    let threat = false;
+    for (let i = 0; i < chart.snow.length; i++) {
+      const s = chart.snow[i];
+      if (s.col !== d.col) continue;
+      if (s.y > d.y - 380) { threat = true; break; }
+    }
+    if (!threat) return;
+    const cands = [];
+    if (d.col - 1 >= 0) cands.push(d.col - 1);
+    if (d.col + 1 < COLS) cands.push(d.col + 1);
+    if (!cands.length) return;
+    let best = cands[0];
+    let bestTop = FLOOR - chart.bars[best].h * ROWH;
+    for (let i = 1; i < cands.length; i++) {
+      const top = FLOOR - chart.bars[cands[i]].h * ROWH;
+      if (top < bestTop - 2) { best = cands[i]; bestTop = top; }
+    }
+    if (cands.length === 2) {
+      const t0 = FLOOR - chart.bars[cands[0]].h * ROWH;
+      const t1 = FLOOR - chart.bars[cands[1]].h * ROWH;
+      if (Math.abs(t0 - t1) <= 2) best = cands[(Math.random() * 2) | 0];
+    }
+    d.fromX = d.x; d.toX = (best + 0.5) * COLW;
+    d.fromY = d.y; d.toY = FLOOR - chart.bars[best].h * ROWH;
+    d.t0 = now; d.dur = 300; d.mode = 'hop'; d.arc = 54;
+    d.col = best;
+  }
+  function dropDuck(now) {
+    const d = chart.duck;
+    const targetY = FLOOR - chart.bars[d.col].h * ROWH;
+    if (Math.abs(targetY - d.y) < 0.5) return;
+    d.fromX = d.x; d.toX = d.x;
+    d.fromY = d.y; d.toY = targetY;
+    d.t0 = now; d.dur = 280; d.mode = 'drop'; d.arc = 0;
+  }
+
+  /* ---------- pixel glyphs ---------- */
+  const GLYPHS = {
+    ' ': ['00000','00000','00000','00000','00000'],
+    'S': ['01111','10000','01110','00001','11110'],
+    'A': ['01110','10001','11111','10001','10001'],
+    'N': ['10001','11001','10101','10011','10001'],
+    'T': ['11111','00100','00100','00100','00100'],
+    'C': ['01111','10000','10000','10000','01111'],
+    'I': ['11111','00100','00100','00100','11111'],
+    '0': ['01110','10001','10001','10001','01110'],
+    '1': ['00100','01100','00100','00100','01110'],
+    '2': ['01110','10001','00010','00100','11111'],
+    '3': ['11110','00001','01110','00001','11110'],
+    '4': ['10010','10010','11111','00010','00010'],
+    '5': ['11111','10000','11110','00001','11110'],
+    '6': ['01110','10000','11110','10001','01110'],
+    '7': ['11111','00001','00010','00100','00100'],
+    '8': ['01110','10001','01110','10001','01110'],
+    '9': ['01110','10001','01111','00001','01110'],
+    '+': ['00100','00100','11111','00100','00100'],
+    '-': ['00000','00000','11111','00000','00000'],
+    '.': ['00000','00000','00000','01100','01100'],
+    '%': ['11001','11010','00100','01011','10011']
+  };
+  const LABEL_S = 5.4;
+  const LABEL_GAP = 4;
+  const CELLW = 5 * LABEL_S + LABEL_GAP;
+  const LABEL_RED = '#9e0d21';
+  const LINE1_Y = 1604;
+  const LINE2_Y = 1682;
+
+  function drawGlyph(g, x, y) {
+    if (!g) return;
+    ctx.fillStyle = LABEL_RED;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        if (g[r][c] === '1') {
+          ctx.fillRect(x + c * LABEL_S, y + r * LABEL_S, LABEL_S + 0.35, LABEL_S + 0.35);
+        }
+      }
+    }
+  }
+
+  /* ---------- split-flap quote ---------- */
+  function makeFlap(text) {
+    return { cur: text, prev: text, start: 0, active: false };
+  }
+  const pctFlap = makeFlap('CSI 300 +0.00%');
+  const dateFlap = makeFlap('2026-11-26');
+
+  function setFlap(flap, text, now) {
+    if (flap.cur === text) return;
+    flap.prev = flap.cur;
+    flap.cur = text;
+    flap.start = now;
+    flap.active = true;
+  }
+  function syncFlaps(now) {
+    const pct = DATA[dayIdx][0];
+    const pctText = (pct >= 0 ? '+' : '-') + Math.abs(pct).toFixed(2) + '%';
+    setFlap(pctFlap, 'CSI 300 ' + pctText, now);
+    setFlap(dateFlap, DATA[dayIdx][2], now);
+  }
+
+  function drawFlapCell(x, y, oldCh, newCh, t) {
+    const w = 5 * LABEL_S, h = 5 * LABEL_S, mid = y + h / 2;
+    ctx.fillStyle = 'rgba(246,236,229,.97)';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.30)';
+    ctx.fillRect(x, y, w, h / 2);
+    ctx.strokeStyle = 'rgba(110,0,15,.30)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+
+    const oldG = GLYPHS[oldCh] || GLYPHS[' '];
+    const newG = GLYPHS[newCh] || GLYPHS[' '];
+    const topG = t < 0.5 ? oldG : newG;
+    const botG = t < 0.5 ? oldG : newG;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, mid, w, h / 2);
+    ctx.clip();
+    drawGlyph(botG, x, y);
+    ctx.restore();
+
+    const sy = Math.max(0.02, Math.abs(Math.cos(Math.PI * t)));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h / 2);
+    ctx.clip();
+    ctx.translate(x, mid);
+    ctx.scale(1, sy);
+    ctx.translate(-x, -mid);
+    drawGlyph(topG, x, y);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(20,0,5,' + (0.30 * Math.sin(Math.PI * t)).toFixed(3) + ')';
+    ctx.fillRect(x, y, w, h / 2);
+    ctx.fillStyle = 'rgba(110,0,15,.40)';
+    ctx.fillRect(x, mid - 0.5, w, 1);
+  }
+
+  function drawFlapLine(flap, x, y, now, staticPrefix) {
+    const cur = [...flap.cur];
+    const prev = [...flap.prev];
+    const rawT = flap.active ? clamp((now - flap.start) / FLAP_MS, 0, 1) : 1;
+    if (rawT >= 1) flap.active = false;
+    for (let i = 0; i < cur.length; i++) {
+      const cx = x + i * CELLW;
+      const oldCh = prev[i] || ' ';
+      const newCh = cur[i];
+      drawFlapCell(cx, y, oldCh, newCh, i < staticPrefix ? 1 : rawT);
+    }
+  }
+
+  /* ---------- market events ---------- */
+  function prevDay() {
+    dayIdx = (dayIdx - 1 + DATA.length) % DATA.length;
+  }
+
+  function startUp(now, pct) {
+    chart.phase = 'up';
+    chart.snow = [];
+    const n = clamp(Math.round(3 + pct * 1.2), 3, 12);
+    const used = new Set();
+    for (let i = 0; i < n; i++) {
+      let c;
+      let tries = 0;
+      do { c = (Math.random() * COLS) | 0; tries++; } while (used.has(c) && tries < 30);
+      if (used.has(c)) continue;
+      used.add(c);
+      chart.snow.push({
+        col: c,
+        x: c * COLW,
+        y: -ROWH - Math.random() * 260,
+        targetY: FLOOR - (chart.bars[c].h + 1) * ROWH,
+        speed: 380 + Math.random() * 280
+      });
+    }
+    chart.phaseEnd = now + 6500;
+  }
+
+  function startDown(now, pct) {
+    chart.phase = 'down';
+    const affected = [];
+    if (pct <= -5.0) {
+      for (let i = 0; i < COLS; i++) affected.push(i);
+    } else {
+      const n = Math.min(10, Math.max(2, Math.round(-pct * 1.5)));
+      const used = new Set();
+      for (let i = 0; i < n; i++) {
+        let c;
+        let tries = 0;
+        do { c = (Math.random() * COLS) | 0; tries++; } while (used.has(c) && tries < 30);
+        if (used.has(c)) continue;
+        used.add(c);
+        affected.push(c);
+      }
+    }
+    chart.bottomClear = { pct, affected, t0: now, applied: false };
+  }
+
+  function update(now) {
+    const dt = Math.min(64, now - last);
+    last = now;
+
+    if (!chart.started) {
+      if (now >= chart.startAt) {
+        chart.started = true;
+        chart.nextTickAt = now + 700;
+        syncFlaps(now);
+      }
+      return;
+    }
+
+    const ytd = DATA[dayIdx][1] / YEAR_OPEN - 1;
+    bgTarget = ytd < 0 ? 1 : 0;
+    bgMix += (bgTarget - bgMix) * (1 - Math.exp(-dt / 320));
+
+    for (let i = chart.snow.length - 1; i >= 0; i--) {
+      const s = chart.snow[i];
+      s.y += s.speed * dt * 0.001;
+      if (s.y >= s.targetY) {
+        chart.bars[s.col].h = clamp(chart.bars[s.col].h + 1, MINH, MAXH);
+        spawnSnowPuff(s.x + COLW / 2, s.targetY);
+        chart.snow.splice(i, 1);
+      }
+    }
+
+    if (chart.phase === 'up') {
+      duckDodge(now);
+      if (chart.snow.length === 0 || now >= chart.phaseEnd) {
+        chart.snow = [];
+        chart.phase = 'idle';
+        prevDay();
+        syncFlaps(now);
+        chart.nextTickAt = now + PLAY_PAUSE;
+      }
+    }
+
+    if (chart.phase === 'down' && chart.bottomClear) {
+      const bc = chart.bottomClear;
+      const t = now - bc.t0;
+      if (!bc.applied && t >= FLASH_MS) {
+        bc.applied = true;
+        for (let ci = 0; ci < bc.affected.length; ci++) {
+          const c = bc.affected[ci];
+          chart.bars[c].h = Math.max(MINH, chart.bars[c].h - 1);
+        }
+        spawnIceAt(bc.affected);
+        dropDuck(now);
+      }
+      if (t >= FLASH_MS + 320) {
+        chart.phase = 'idle';
+        chart.bottomClear = null;
+        prevDay();
+        syncFlaps(now);
+        chart.nextTickAt = now + PLAY_PAUSE;
+      }
+    }
+
+    if (chart.phase === 'idle' && now >= chart.nextTickAt) {
+      const pct = DATA[dayIdx][0];
+      if (pct > 0) startUp(now, pct);
+      else if (pct < 0) startDown(now, pct);
+      else {
+        prevDay();
+        syncFlaps(now);
+        chart.nextTickAt = now + PLAY_PAUSE;
+      }
+    }
+
+    updateParts(dt);
+  }
+
+  /* ---------- draw ---------- */
+  function draw(now) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+
+    ctx.drawImage(baseImg, 0, 0, W, H);
+    if (bgMix > 0.002) {
+      ctx.globalAlpha = bgMix;
+      ctx.drawImage(baseGreenImg, 0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+
+    for (let row = 0; row < 2; row++) {
+      const y = FLOOR + row * ROWH;
+      for (let i = 0; i < COLS; i++) {
+        const tone = TONES[(i * 7 + row * 3) % TONES.length];
+        drawBlock(i * COLW, y, COLW, ROWH, tone);
+      }
+    }
+
+    const bc = chart.bottomClear;
+    const flashing = chart.phase === 'down' && bc && !bc.applied;
+    const affected = flashing ? bc.affected : [];
+
+    for (let i = 0; i < COLS; i++) {
+      const b = chart.bars[i];
+      for (let r = 0; r < b.h; r++) {
+        const y = FLOOR - (r + 1) * ROWH;
+        if (flashing && r === 0 && affected.indexOf(i) >= 0) {
+          drawBlock(i * COLW, y, COLW, ROWH, ICE[(i + r) & 1], 'rgba(30,100,160,.28)');
+        } else {
+          drawBlock(i * COLW, y, COLW, ROWH, toneOf(b.seed, r));
+        }
+      }
+    }
+
+    for (let i = 0; i < chart.snow.length; i++) {
+      const s = chart.snow[i];
+      drawBlock(s.x, s.y, COLW, ROWH, TONES[(s.col + i) % TONES.length]);
+    }
+
+    const pose = duckPose(now);
+    ctx.fillStyle = 'rgba(50,0,12,.18)';
+    ctx.beginPath();
+    ctx.ellipse(pose.x, pose.y + 1, 34, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    drawDuckSprite(pose.x, pose.y);
+
+    const line1X = (W - (14 * CELLW - LABEL_GAP)) / 2;
+    const line2X = (W - (10 * CELLW - LABEL_GAP)) / 2;
+    drawFlapLine(pctFlap, line1X, LINE1_Y, now, 8);
+    drawFlapLine(dateFlap, line2X, LINE2_Y, now, 0);
+
+    drawParts();
+  }
+
+  /* ---------- layout ---------- */
+  let viewScale = 1;
+  function resize() {
+    const r = frame.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(r.width * dpr));
+    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    viewScale = canvas.width / W;
+  }
+  if ('ResizeObserver' in window) new ResizeObserver(resize).observe(frame);
+  addEventListener('resize', resize);
+
+  let last = performance.now();
+  let simStart = 0;
+  const SIM_SPEED = 0.4;
+  function render(realNow) {
+    if (!simStart) { requestAnimationFrame(render); return; }
+    const simNow = simStart + (realNow - simStart) * SIM_SPEED;
+    if (!reduceMotion) update(simNow);
+    draw(simNow);
+    if (!reduceMotion) requestAnimationFrame(render);
+  }
+
+  /* ---------- boot ---------- */
+  initChart();
+  let loaded = 0;
+  let booted = false;
+  function begin() {
+    if (booted || loaded < 3) return;
+    booted = true;
+    resize();
+    simStart = performance.now();
+    last = simStart;
+    chart.startAt = simStart + 600;
+    const pct = DATA[dayIdx][0];
+    pctFlap.cur = 'CSI 300 ' + (pct >= 0 ? '+' : '-') + Math.abs(pct).toFixed(2) + '%';
+    pctFlap.prev = pctFlap.cur;
+    dateFlap.cur = DATA[dayIdx][2];
+    dateFlap.prev = dateFlap.cur;
+    requestAnimationFrame(render);
+  }
+  if (baseImg.complete && baseImg.naturalWidth) loaded++;
+  else baseImg.addEventListener('load', () => { loaded++; begin(); }, { once: true });
+  if (baseGreenImg.complete && baseGreenImg.naturalWidth) loaded++;
+  else baseGreenImg.addEventListener('load', () => { loaded++; begin(); }, { once: true });
+  if (snowImg.complete && snowImg.naturalWidth) loaded++;
+  else snowImg.addEventListener('load', () => { loaded++; begin(); }, { once: true });
+  begin();
+})();
+</script>
+</body>
+</html>
