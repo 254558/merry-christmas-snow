@@ -143,7 +143,7 @@
   let spillNextAt = 0;
   let spillSource = 7;
   /* ---------------- bottom pixel duck ---------------- */
-  const DUCK_MIN_COL = 2, DUCK_MAX_COL = 13;
+  const DUCK_MIN_COL = 0, DUCK_MAX_COL = 14;
   const duck = {
     col: 7,
     x: colCells[7].x + colCells[7].w / 2,
@@ -154,6 +154,7 @@
     dive: false, stuckUntil: 0
   };
   duck.y = floorY - stacks[duck.col].length * rowH;
+  duck.x = duckColumnX(duck.col);
 
   function duckFeet() {
     return floorY - stacks[duck.col].length * rowH;
@@ -171,10 +172,16 @@
     return x < colCells[0].x ? 0 : COLS - 1;
   }
 
+  /* keep the duck sprite fully visible when standing on the edge columns */
+  function duckColumnX(c) {
+    const half = SNOWMAN.w / 2 + 3;
+    return Math.max(half, Math.min(W - half, colCells[c].x + colCells[c].w / 2));
+  }
+
   function duckHopTo(nc, now, dur) {
     duck.col = nc;
     duck.fromX = duck.x;
-    duck.toX = colCells[nc].x + colCells[nc].w / 2;
+    duck.toX = duckColumnX(nc);
     duck.fromY = duck.y;
     duck.toY = floorY - stacks[nc].length * rowH;
     if (duck.toX !== duck.fromX) duck.mirror = duck.toX < duck.fromX;
@@ -227,7 +234,7 @@
     /* idle: sit on this column's snow top, drop when rows clear */
     const ty = duckFeet();
     duck.y += (ty - duck.y) * 0.22;
-    duck.x = colCells[duck.col].x + colCells[duck.col].w / 2;
+    duck.x = duckColumnX(duck.col);
   }
 
   /* ---------------- impact & shatter particles ---------------- */
